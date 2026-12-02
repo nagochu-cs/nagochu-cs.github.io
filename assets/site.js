@@ -164,21 +164,94 @@
   function articleUrl(id) {
     return kijiPages.indexOf(id) >= 0 ? 'k/' + encodeURIComponent(id) + '.html' : 'kiji.html?id=' + encodeURIComponent(id);
   }
+  // ─── 学校のようすの いいね（2026-12-02） ───
+  // 数は GAS（シート「いいね」）。押したかどうかは、この端末のブラウザにだけ覚えさせる（1台1記事1回、もう一度押すと取り消し）。
+  // 数が0のときは数字を出さない。CS の活動の記事には付けない
+  var LIKED_KEY = 'a4b_liked';
+  function likedSet() {
+    try { var v = JSON.parse(localStorage.getItem(LIKED_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; }
+  }
+  function setLiked(id, on) {
+    try {
+      var list = likedSet().filter(function (x) { return x !== id; });
+      if (on) list.push(id);
+      localStorage.setItem(LIKED_KEY, JSON.stringify(list.slice(-500)));
+    } catch (e) { /* 覚えられない端末では、その場の表示だけ変える */ }
+  }
+  var likeCounts = {};
+  var likePromise = null;
+  function getLikes() {
+    if (!likePromise) likePromise = api({ likes: 1 }).then(function (d) {
+      if (d && d.ok && d.counts) likeCounts = d.counts;
+      return likeCounts;
+    }, function () { return likeCounts; });
+    return likePromise;
+  }
+  function likeButton(id) {
+    return '<button type="button" class="like" data-like="' + esc(id) + '" aria-pressed="false">' +
+      '<span class="like-heart" aria-hidden="true">♡</span><span class="like-label">いいね！</span><span class="like-n"></span></button>';
+  }
+  function paintLike(b, count) {
+    var id = b.getAttribute('data-like');
+    var on = likedSet().indexOf(id) >= 0;
+    if (count == null) count = likeCounts[id] || 0;
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.querySelector('.like-heart').textContent = on ? '♥' : '♡';
+    b.querySelector('.like-n').textContent = count > 0 ? String(count) : '';
+    b.setAttribute('aria-label', 'いいね！' + (count > 0 ? '（' + count + '）' : '') + (on ? '　押しました。もう一度押すと取り消します' : ''));
+  }
+  function fillLikes(root) {
+    var btns = (root || document).querySelectorAll('button[data-like]');
+    if (!btns.length) return;
+    btns.forEach(function (b) { paintLike(b); });
+    getLikes().then(function () { btns.forEach(function (b) { paintLike(b); }); });
+  }
+  function setupLikes() {
+    document.addEventListener('click', function (ev) {
+      var b = ev.target.closest && ev.target.closest('button[data-like]');
+      if (!b || b.disabled || !C.GAS_URL) return;
+      var id = b.getAttribute('data-like');
+      var on = likedSet().indexOf(id) < 0;
+      var before = likeCounts[id] || 0;
+      // 先に見た目を変え、GAS の答えで数を合わせる。だめなら元に戻す
+      var same = document.querySelectorAll('button[data-like="' + id.replace(/"/g, '') + '"]');
+      setLiked(id, on);
+      likeCounts[id] = Math.max(0, before + (on ? 1 : -1));
+      same.forEach(function (x) { x.disabled = true; paintLike(x); });
+      fetch(C.GAS_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'like', id: id, on: on }) })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d || !d.ok) throw new Error((d && d.error) || 'error');
+          likeCounts[id] = d.count;
+        })
+        .catch(function () { setLiked(id, !on); likeCounts[id] = before; })
+        .then(function () { same.forEach(function (x) { x.disabled = false; paintLike(x); }); });
+    });
+  }
+
   function card(a) {
     var ph = a.photos && a.photos[0];
-    return '<article class="card">' +
+    if (isSchool(a)) {
+      // 学校のようすのカードは、記事へのリンクの下に いいね を置く（リンクの中にボタンは置けないため）
+      return '<article class="card card-has-like">' + cardLink(a, ph) + '<div class="card-like">' + likeButton(a.id) + '</div></article>';
+    }
+    return '<article class="card">' + cardLink(a, ph) + '</article>';
+  }
+  function cardLink(a, ph) {
+    return '' +
       '<a href="' + articleUrl(a.id) + '">' +
       '<div class="card-photo">' + (ph ? '<img data-photo="' + esc(ph.id) + '" alt="' + esc(ph.caption || a.title) + '">' + WAIT : '<span class="no-photo">' + esc(a.activity) + '</span>') + '</div>' +
       '<div class="card-body">' +
       '<p class="meta"><span class="tag tag-' + slugOf(a.activity) + '">' + esc(a.activity) + '</span><time>' + jpDate(a.date) + '</time></p>' +
       '<h3>' + esc(a.title) + '</h3>' +
       '<p>' + esc(excerpt(a.body, 60)) + '</p>' +
-      '</div></a></article>';
+      '</div></a>';
   }
 
   function showList(el, list, emptyText) {
     el.innerHTML = list.length ? list.map(card).join('') : '<p class="empty">' + esc(emptyText || 'まだ記事がありません。') + '</p>';
     watchPhotos(el);
+    fillLikes(el);
   }
   function showError(el, err) {
     el.innerHTML = '<p class="empty">' + (err && err.message === 'no_url'
@@ -277,9 +350,11 @@
         '<p class="meta"><a class="tag tag-' + slugOf(a.activity) + '" href="' + (school ? 'gakkou' : 'katsudo') + '.html?a=' + encodeURIComponent(a.activity) + '">' + esc(a.activity) + '</a><time>' + jpDate(a.date) + '</time></p>' +
         '<h1>' + esc(a.title) + '</h1>' +
         articleBody(a.body, a.photos || []) +
+        (school ? '<div class="article-like">' + likeButton(a.id) + '</div>' : '') +
         (a.files && a.files.length ? '<p class="article-note">添付の文書（' + a.files.map(esc).join('、') + '）は、移していません。</p>' : '') +
         (old ? '<p class="article-note">この記事は、名護中学校のホームページ（いまは閉じています）に載っていたものを移しました。</p>' : '');
       watchPhotos(box);
+      fillLikes(box);
       if (school) {
         // メニューと「戻る」を、活動ではなく学校のようすに合わせる
         document.querySelectorAll('.site-nav a').forEach(function (l) { l.toggleAttribute('aria-current', l.getAttribute('href') === 'gakkou.html'); });
@@ -495,6 +570,6 @@
   }
 
   document.addEventListener('DOMContentLoaded', function () {
-    setupNav(); setupContact(); fillBoxes('data-articles', getArticles); fillBoxes('data-gakkou', getSchool); fillCounts(); setupFilter(); setupArticle(); fillLinks('data-school', 'school'); fillLinks('data-insta', 'insta'); fillNews(); setupNewsOpen();
+    setupNav(); setupContact(); fillBoxes('data-articles', getArticles); fillBoxes('data-gakkou', getSchool); fillCounts(); setupFilter(); setupArticle(); fillLinks('data-school', 'school'); fillLinks('data-insta', 'insta'); fillNews(); setupNewsOpen(); setupLikes();
   });
 })();
