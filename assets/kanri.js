@@ -137,6 +137,13 @@
     filterEl.innerHTML = [''].concat(STATUSES).map(function (s) {
       return '<button type="button" data-f="' + s + '" aria-pressed="' + (filter === s) + '">' + (s || 'すべて') + '（' + counts[s] + '）</button>';
     }).join('') + '<button type="button" class="reload" data-reload="1">読みこみ直す</button>';
+    // 「サイトで見る」は、記事ごとのページ（k/ID.html）ができていればそちらへ。LINE などに送るのはこの URL（記事の写真と題名が出る）。
+    // まだできていない記事は kiji.html?id= で開き、LINE では共通の画像になることを書いておく（2026-12-09 社長「変わらなかった」）
+    function siteLink(id) {
+      var has = (window.A4B_KIJI_PAGES || []).indexOf(id) >= 0;
+      return has ? '<a href="k/' + encodeURIComponent(id) + '.html" target="_blank" rel="noopener">サイトで見る（LINE などにはこの URL を送る）</a>'
+        : '<a href="kiji.html?id=' + encodeURIComponent(id) + '" target="_blank" rel="noopener">サイトで見る</a><span class="sub">（記事ごとのページは自動で作るまで最大半日。それまで LINE では共通の写真になります）</span>';
+    }
     var shown = items.filter(function (x) { return !filter || x.status === filter; });
     listEl.innerHTML = shown.length ? shown.map(function (x) {
       var btns = STATUSES.filter(function (s) { return s !== x.status; }).map(function (s) {
@@ -148,7 +155,7 @@
         '<details><summary>本文を見る</summary><p class="body">' + esc(x.body).replace(/\r?\n/g, '<br>') + '</p></details>' +
         '<p class="sub">書いた人: ' + esc(x.writer) + '　写真: ' + x.photos.length + '枚' + (x.memo ? '　メモ: ' + esc(x.memo) : '') + '</p>' +
         '<div class="acts">' + btns + '<button type="button" class="button button-ghost" data-edit="' + esc(x.id) + '">' + (editing === x.id ? '直すのをやめる' : '文字・写真を直す') + '</button>' +
-        (x.status === '公開' ? '<a href="kiji.html?id=' + encodeURIComponent(x.id) + '" target="_blank" rel="noopener">サイトで見る</a>' : '') + '</div>' +
+        (x.status === '公開' ? siteLink(x.id) : '') + '</div>' +
         (confirming === x.id ? confirmBox(x) : '') +
         (editing === x.id ? editor(x) : '') +
         '</li>';
