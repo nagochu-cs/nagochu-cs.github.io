@@ -20,6 +20,9 @@
 #   ひな形はサイトの kiji.html（中身は同じで、OGP と記事の ID だけ書きかえる）。一覧は k/list.js。
 #   公開をやめた記事のページは外す（題名と写真が LINE の見え方に残らないように）。
 #   公開用リポジトリの GitHub Actions が --site=. --pages で動かす。正本（site/）では作らない。
+# --pages では、掲載中のお知らせ・予定1件ごとに n/<ID>.html も作る（2026-12-09 社長の依頼）。
+#   oshirase.html#ID は LINE などが # から後ろを読まず、どのお知らせもサイト共通の画像になるため。
+#   ひな形は oshirase.html。画像は config.js の NEWS_IMAGES の1枚目（なければサイト共通の画像）。一覧は n/list.js。
 import base64, io, json, os, re, sys, urllib.parse, urllib.request
 from PIL import Image
 
@@ -143,7 +146,109 @@ def make_pages(articles):
     print('記事ごとのページ: %d 本（今回 作った・直した %d 本）' % (len(made), changed))
 
 
+def news_images():
+    """config.js の NEWS_IMAGES から、お知らせの ID ごとの1枚目の画像（assets/news/…）を読む"""
+    s = open(os.path.join(SITE, 'assets', 'config.js'), encoding='utf-8').read()
+    m = re.search(r'NEWS_IMAGES\s*:\s*\{(.*?)\n\s*\},', s, re.S)
+    if not m:
+        return {}
+    out = {}
+    for k, body in re.findall(r"(\w+)\s*:\s*\[(.*?)\]", m.group(1), re.S):
+        src = re.search(r"src:\s*'([^']+)'", body)
+        if src:
+            out[k] = src.group(1)
+    return out
+
+
+WEEK = '月火水木金土日'
+
+
+def news_desc(x):
+    """日付・時間・場所と、ひとことの書き出し"""
+    head = ''
+    m = re.match(r'(\d{4})-(\d{2})-(\d{2})', x.get('date') or '')
+    if m:
+        import datetime
+        d = datetime.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        head = '%d月%d日（%s）' % (d.month, d.day, WEEK[d.weekday()])
+    head = '　'.join(t for t in [head, x.get('time') or '', x.get('place') or ''] if t)
+    body = summary(x.get('body'), 80)
+    return (head + '。' + body) if head and body else (head or body)
+
+
+def news_page_html(tpl, x, imgs):
+    nid = x['id']
+    title = esc(x.get('title') or 'お知らせ')
+    desc = esc(news_desc(x))
+    url = BASE + 'n/' + nid + '.html'
+    if '<meta charset="utf-8">' not in tpl or '<link rel="stylesheet"' not in tpl:
+        raise ValueError('charset か stylesheet')
+    h = tpl.replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<base href="../">', 1)
+    h, n = re.subn(r'<title>[^<]*</title>', lambda m: '<title>' + title + '｜' + SITE_NAME + '</title>', h, count=1)
+    if not n:
+        raise ValueError('title')
+    h = set_meta(h, 'name', 'description', desc)
+    h = set_meta(h, 'property', 'og:title', title)
+    h = set_meta(h, 'property', 'og:description', desc)
+    h = set_meta(h, 'property', 'og:url', url)
+    src = imgs.get(nid)
+    if src and re.fullmatch(r'assets/news/[A-Za-z0-9_.-]+\.(jpg|png)', src) and os.path.exists(os.path.join(SITE, src)):
+        w, hh = Image.open(os.path.join(SITE, src)).size
+        h = set_meta(h, 'property', 'og:image', BASE + src)
+        h = set_meta(h, 'property', 'og:image:width', str(w))
+        h = set_meta(h, 'property', 'og:image:height', str(hh))
+    return h.replace('<link rel="stylesheet"', '<link rel="canonical" href="%s">\n<script>window.A4B_NEWS_ID = %s;</script>\n<link rel="stylesheet"'
+                     % (url, json.dumps(nid)), 1)
+
+
+def make_news_pages(url):
+    tpl_path = os.path.join(SITE, 'oshirase.html')
+    if not os.path.exists(tpl_path):
+        print('oshirase.html がないので、お知らせごとのページは作りません')
+        return
+    try:
+        d = get(url + '?news=1')
+    except Exception as e:
+        print('お知らせの一覧を読めませんでした（今あるページはそのまま）:', e)
+        return
+    if not d.get('ok'):
+        print('お知らせの一覧を読めませんでした（今あるページはそのまま）:', d.get('error'))
+        return
+    tpl = open(tpl_path, encoding='utf-8').read()
+    imgs = news_images()
+    out = os.path.join(SITE, 'n')
+    os.makedirs(out, exist_ok=True)
+    made, changed = [], 0
+    for x in d.get('items') or []:
+        nid = x.get('id') or ''
+        if not ID_RE.fullmatch(nid):
+            print('お知らせの ID がおかしいので、ページを作りません:', nid)
+            continue
+        try:
+            h = news_page_html(tpl, x, imgs)
+        except ValueError as e:
+            print('ひな形（oshirase.html）に %s が見つからないので、お知らせごとのページは作りません（今あるページはそのまま）' % e)
+            return
+        p = os.path.join(out, nid + '.html')
+        if not os.path.exists(p) or open(p, encoding='utf-8').read() != h:
+            with open(p, 'w', encoding='utf-8', newline='\n') as f:
+                f.write(h)
+            changed += 1
+        made.append(nid)
+    for f in sorted(os.listdir(out)):
+        if f.endswith('.html') and f[:-5] not in made:
+            os.remove(os.path.join(out, f))
+            print('掲載をやめたお知らせのページを外しました:', f)
+    with open(os.path.join(out, 'list.js'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write('// tools/kiji-photos.py --pages が書く。ここにある ID のお知らせは n/<ID>.html で開く（LINE などでお知らせごとの画像と題名が出る）\n')
+        f.write('window.A4B_NEWS_PAGES = ' + json.dumps(sorted(made)) + ';\n')
+    print('お知らせごとのページ: %d 件（今回 作った・直した %d 件）' % (len(made), changed))
+
+
 def main():
+    if '--news-only' in sys.argv:  # 手元で確かめる用（写真は触らない）
+        make_news_pages(gas_url())
+        return
     prune = '--prune' in sys.argv
     url = gas_url()
     d = get(url)
@@ -193,6 +298,7 @@ def main():
     print('置いた写真: %d 枚（今回 %d 枚）' % (len(listed), added))
     if '--pages' in sys.argv:
         make_pages(d['articles'])
+        make_news_pages(url)
 
 
 if __name__ == '__main__':

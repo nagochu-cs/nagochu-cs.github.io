@@ -19,7 +19,15 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="assets/style.css?v=26">
 <script src="assets/config.js?v=15"></script>
-<script src="assets/site.js?v=19" defer></script>
+<script src="n/list.js"></script>
+<script>
+// お知らせごとのページ（n/ID.html）があれば、そちらへ移る。LINE などにお知らせごとの画像と題名が出るように（2026-12-09）
+(function () {
+  var id = decodeURIComponent(location.hash.slice(1));
+  if (!window.A4B_NEWS_ID && id && /oshirase\.html$/.test(location.pathname) && (window.A4B_NEWS_PAGES || []).indexOf(id) >= 0) location.replace('n/' + encodeURIComponent(id) + '.html');
+})();
+</script>
+<script src="assets/site.js?v=20" defer></script>
 <!-- アクセス解析（GoatCounter・Google アナリティクス4）。本物のサイトでだけ動く（2026-10-19） -->
 <script>
 if (location.hostname === 'nagochu-cs.github.io') {

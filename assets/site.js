@@ -419,7 +419,8 @@
 
   function setupNav() {
     // 記事ごとのページ（k/ID.html）は、記事（kiji.html）と同じ扱い（2026-11-18）
-    var here = window.A4B_ARTICLE_ID ? 'kiji.html' : (location.pathname.split('/').pop() || 'index.html');
+    // お知らせごとのページ（n/ID.html）は、お知らせ（oshirase.html）と同じ扱い（2026-12-09）
+    var here = window.A4B_ARTICLE_ID ? 'kiji.html' : window.A4B_NEWS_ID ? 'oshirase.html' : (location.pathname.split('/').pop() || 'index.html');
     document.querySelectorAll('.site-nav a').forEach(function (a) {
       // 記事の一覧（katsudo）と記事（kiji）は、メニューでは「活動」の中
       if (a.getAttribute('href') === here || ((here === 'kiji.html' || here === 'katsudo.html') && a.getAttribute('href') === 'shokai.html')) a.setAttribute('aria-current', 'page');
@@ -441,6 +442,13 @@
   // 一覧は日付・見出し・時間と場所・小さな画像だけ。押すと oshirase.html の詳細（ひとこと・大きな画像・リンク）が開く（2026-10-18）
   // 画像はシートではなく config.js の NEWS_IMAGES（ID ごと）
   var newsById = {};
+  // お知らせごとのページ（n/ID.html）。GitHub Actions が作る（tools/kiji-photos.py --pages）。LINE などで送ったとき、
+  // お知らせごとの画像と題名が出る。まだできていないものは oshirase.html#ID で開く（2026-12-09）
+  var newsPages = window.A4B_NEWS_PAGES || [];
+  function newsHref(id) {
+    return newsPages.indexOf(id) >= 0 ? 'n/' + encodeURIComponent(id) + '.html' : 'oshirase.html#' + encodeURIComponent(id);
+  }
+  function onNewsPage() { return !!window.A4B_NEWS_ID || /oshirase\.html$/.test(location.pathname); }
   function newsImages(x) { return ((window.A4B_CONFIG || {}).NEWS_IMAGES || {})[x.id] || []; }
   function newsDate(x) {
     var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(x.date) || [];
@@ -451,7 +459,7 @@
   function newsItem(x) {
     var meta = newsMeta(x), img = newsImages(x)[0];
     return '<li class="news-item k-' + (x.kind === '予定' ? 'yotei' : 'oshirase') + '">' +
-      '<a class="news-open" href="oshirase.html#' + encodeURIComponent(x.id) + '" data-news-id="' + esc(x.id) + '">' + newsDate(x) +
+      '<a class="news-open" href="' + newsHref(x.id) + '" data-news-id="' + esc(x.id) + '">' + newsDate(x) +
       '<div class="news-main"><span class="news-kind">' + esc(x.kind) + '</span><h3>' + esc(x.title) + '</h3>' +
       (meta ? '<p class="news-meta">' + meta + '</p>' : '') + '<span class="news-more">くわしく見る</span></div>' +
       (img ? '<img class="news-thumb" src="' + esc(img.src) + '" alt="" loading="lazy">' : '') + '</a></li>';
@@ -461,7 +469,7 @@
     var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(x.date) || [];
     var w = m.length ? '日月火水木金土'.charAt(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getDay()) : '';
     return '<li class="news-item news-row k-' + (x.kind === '予定' ? 'yotei' : 'oshirase') + '">' +
-      '<a href="oshirase.html#' + encodeURIComponent(x.id) + '"><span class="r-date">' + (m.length ? m[1] + '年' + Number(m[2]) + '月' + Number(m[3]) + '日（' + w + '）' : esc(x.date)) + '</span>' +
+      '<a href="' + newsHref(x.id) + '"><span class="r-date">' + (m.length ? m[1] + '年' + Number(m[2]) + '月' + Number(m[3]) + '日（' + w + '）' : esc(x.date)) + '</span>' +
       '<span class="news-kind">' + esc(x.kind) + '</span><span class="r-title">' + esc(x.title) + '</span></a></li>';
   }
   function newsDialog() {
@@ -475,7 +483,7 @@
       if (e.target === dlg || e.target.closest('.news-close')) dlg.close(); // 外側か「閉じる」を押したら閉じる
     });
     dlg.addEventListener('close', function () {
-      if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+      if (location.hash && !window.A4B_NEWS_ID) history.replaceState(null, '', location.pathname + location.search);
     });
     return dlg;
   }
@@ -504,13 +512,17 @@
   }
   // お知らせのページの中では、押したらその場で詳細を開く（ほかのページからは oshirase.html#ID へ移ってから開く）
   function setupNewsOpen() {
-    if (!/oshirase\.html$/.test(location.pathname)) return;
+    if (!onNewsPage()) return;
     document.addEventListener('click', function (e) {
       var a = e.target.closest && e.target.closest('a.news-open');
       if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      if (openNews(a.getAttribute('data-news-id'))) {
+      // お知らせごとのページ（n/ID.html）があるもの、または n/ID.html の中からは、ふつうにページを移る。
+      // アドレス欄がそのお知らせの URL になり、そのままコピーして LINE などに送れる（2026-12-09）
+      var nid = a.getAttribute('data-news-id');
+      if (window.A4B_NEWS_ID || newsPages.indexOf(nid) >= 0) return;
+      if (openNews(nid)) {
         e.preventDefault();
-        history.replaceState(null, '', '#' + encodeURIComponent(a.getAttribute('data-news-id')));
+        history.replaceState(null, '', '#' + encodeURIComponent(nid));
       }
     });
   }
@@ -561,7 +573,8 @@
       });
       hideEmpty();
       ready();
-      if (location.hash.length > 1 && /oshirase\.html$/.test(location.pathname)) openNews(decodeURIComponent(location.hash.slice(1)));
+      if (window.A4B_NEWS_ID) openNews(window.A4B_NEWS_ID);
+      else if (location.hash.length > 1 && onNewsPage()) openNews(decodeURIComponent(location.hash.slice(1)));
     }).catch(function () {
       ready();
       document.querySelectorAll('[data-news-section]').forEach(function (sec) { sec.hidden = true; });
