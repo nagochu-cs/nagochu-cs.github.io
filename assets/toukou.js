@@ -244,7 +244,9 @@
         if (form.rememberPass.checked) remember('passcode', payload.passcode); else forget('passcode');
         if (form.writer) remember('writer', payload.writer);
         form.hidden = true;
-        document.getElementById('post-done').hidden = false;
+        // 管理用の合言葉で送った CS の記事は、すぐ公開になる（2026-12-21）。そのときだけ文をかえる
+        var now = document.getElementById('post-done-now');
+        if (now && d.published) now.hidden = false; else document.getElementById('post-done').hidden = false;
         window.scrollTo(0, 0);
       })
       .catch(function (err) {
